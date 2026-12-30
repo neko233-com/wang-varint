@@ -1,0 +1,76 @@
+// Canonical uint64 LEB128 and int64 ZigZag over hex byte windows.
+import ByteCodec;
+
+pub class UnsignedVarintResult {
+    Ok: bool;
+    Value: uint64;
+    Next: int32;
+    Error: string;
+}
+
+pub class VarintResult {
+    Ok: bool;
+    Value: int64;
+    Next: int32;
+    Error: string;
+}
+
+fn Invalid(pos: int32, error: string) -> UnsignedVarintResult {
+    return new UnsignedVarintResult { Ok: false, Value: 0, Next: pos, Error: error };
+}
+
+pub fn EncodeUnsigned(v: uint64) -> string {
+    var out: string = "";
+    var x: uint64 = v;
+    while (x >= 128) {
+        out += ByteCodec.HexByte(128 + (x % 128) as int64);
+        x = x / 128;
+    }
+    return out + ByteCodec.HexByte(x as int64);
+}
+
+pub fn DecodeUnsigned(hex: string, bytePos: int32) -> UnsignedVarintResult {
+    if (hex.Len() % 2 != 0 || hex.Len() > 2147483647) { return Invalid(bytePos, "invalid_hex"); }
+    const total: int32 = (hex.Len() / 2) as int32;
+    if (bytePos < 0 || bytePos > total) { return Invalid(bytePos, "invalid_offset"); }
+    var result: uint64 = 0;
+    var factor: uint64 = 1;
+    var pos: int32 = bytePos;
+    var count: int32 = 0;
+    while (pos < total && count < 10) {
+        if (!ByteCodec.IsHex(hex.Substr(pos * 2, 2))) { return Invalid(bytePos, "invalid_hex"); }
+        const b: int64 = ByteCodec.ByteAt(hex, pos);
+        if (count == 9 && b > 1) { return Invalid(bytePos, "overflow_varint"); }
+        const payload: uint64 = (b % 128) as uint64;
+        result += payload * factor;
+        pos += 1;
+        count += 1;
+        if (b < 128) {
+            if (count > 1 && payload == 0) { return Invalid(bytePos, "noncanonical_varint"); }
+            return new UnsignedVarintResult { Ok: true, Value: result, Next: pos, Error: "" };
+        }
+        if (count < 10) { factor *= 128; }
+    }
+    return Invalid(bytePos, "truncated_varint");
+}
+
+pub fn ZigZagEncode(v: int64) -> uint64 {
+    if (v >= 0) { return (v as uint64) * 2; }
+    return ((-(v + 1)) as uint64) * 2 + 1;
+}
+
+pub fn ZigZagDecode(v: uint64) -> int64 {
+    const half: int64 = (v / 2) as int64;
+    if (v % 2 == 0) { return half; }
+    return -half - 1;
+}
+
+pub fn EncodeSigned(v: int64) -> string {
+    return EncodeUnsigned(ZigZagEncode(v));
+}
+
+pub fn DecodeSigned(hex: string, bytePos: int32) -> VarintResult {
+    const r = DecodeUnsigned(hex, bytePos);
+    if (!r.Ok) { return new VarintResult { Ok: false, Value: 0, Next: r.Next, Error: r.Error }; }
+    return new VarintResult { Ok: true, Value: ZigZagDecode(r.Value), Next: r.Next, Error: "" };
+}

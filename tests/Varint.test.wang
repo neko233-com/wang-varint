@@ -1,22 +1,64 @@
-import "../src/lib.wang" as vi;
+import "../src/Varint.wang" as Varint;
 
 @Version("1")
 
 @Test
 fn encodes_and_decodes_leb128_and_zigzag(){
-    AssertEq(vi.EncodeUnsigned(0), "00");
-    AssertEq(vi.EncodeUnsigned(127), "7f");
-    AssertEq(vi.EncodeUnsigned(128), "8001");
-    AssertEq(vi.EncodeUnsigned(300), "ac02");
-    AssertEq(vi.DecodeUnsigned("ac02", 0).Value, 300);
-    const r = vi.DecodeUnsigned("ac02ff", 0);
+    AssertEq(Varint.EncodeUnsigned(0), "00");
+    AssertEq(Varint.EncodeUnsigned(127), "7f");
+    AssertEq(Varint.EncodeUnsigned(128), "8001");
+    AssertEq(Varint.EncodeUnsigned(300), "ac02");
+    AssertEq(Varint.DecodeUnsigned("ac02", 0).Value, 300);
+    const r = Varint.DecodeUnsigned("ac02ff", 0);
     Assert(r.Ok); AssertEq(r.Value, 300); AssertEq(r.Next, 2);
-    Assert(!vi.DecodeUnsigned("80", 0).Ok);
-    AssertEq(vi.ZigZagEncode(0), 0);
-    AssertEq(vi.ZigZagEncode(-1), 1);
-    AssertEq(vi.ZigZagEncode(-2), 3);
-    AssertEq(vi.ZigZagDecode(1), -1);
-    AssertEq(vi.ZigZagDecode(3), -2);
-    AssertEq(vi.DecodeSigned(vi.EncodeSigned(-300), 0).Value, -300);
-    AssertEq(vi.DecodeSigned(vi.EncodeSigned(150), 0).Value, 150);
+    Assert(!Varint.DecodeUnsigned("80", 0).Ok);
+    AssertEq(Varint.ZigZagEncode(0), 0);
+    AssertEq(Varint.ZigZagEncode(-1), 1);
+    AssertEq(Varint.ZigZagEncode(-2), 3);
+    AssertEq(Varint.ZigZagDecode(1), -1);
+    AssertEq(Varint.ZigZagDecode(3), -2);
+    AssertEq(Varint.DecodeSigned(Varint.EncodeSigned(-300), 0).Value, -300);
+    AssertEq(Varint.DecodeSigned(Varint.EncodeSigned(150), 0).Value, 150);
+}
+
+@Test
+fn FullWidthUnsignedAndSignedBoundaries() {
+    const maximum: uint64 = 18446744073709551615;
+    const high: uint64 = 9223372036854775808;
+    const signedMin: int64 = -9223372036854775807 - 1;
+    const signedMax: int64 = 9223372036854775807;
+    AssertEq(Varint.EncodeUnsigned(maximum), "ffffffffffffffffff01");
+    AssertEq(Varint.EncodeUnsigned(high), "80808080808080808001");
+    const u = Varint.DecodeUnsigned("00ffffffffffffffffff0100", 1);
+    Assert(u.Ok); AssertEq(u.Value, maximum); AssertEq(u.Next, 11);
+    const h = Varint.DecodeUnsigned("80808080808080808001", 0);
+    Assert(h.Ok); AssertEq(h.Value, high);
+    AssertEq(Varint.ZigZagEncode(signedMin), maximum);
+    AssertEq(Varint.ZigZagEncode(signedMax), maximum - 1);
+    AssertEq(Varint.ZigZagDecode(maximum), signedMin);
+    AssertEq(Varint.ZigZagDecode(maximum - 1), signedMax);
+    AssertEq(Varint.EncodeSigned(signedMin), "ffffffffffffffffff01");
+    AssertEq(Varint.EncodeSigned(signedMax), "feffffffffffffffff01");
+    AssertEq(Varint.DecodeSigned(Varint.EncodeSigned(signedMin), 0).Value, signedMin);
+    AssertEq(Varint.DecodeSigned(Varint.EncodeSigned(signedMax), 0).Value, signedMax);
+}
+
+@Test
+fn InvalidCursorAndCanonicalWireRefusals() {
+    const negative = Varint.DecodeUnsigned("00", -1);
+    Assert(!negative.Ok); AssertEq(negative.Next, -1); AssertEq(negative.Error, "invalid_offset");
+    const far = Varint.DecodeUnsigned("00", 2);
+    Assert(!far.Ok); AssertEq(far.Next, 2); AssertEq(far.Error, "invalid_offset");
+    AssertEq(Varint.DecodeUnsigned("00", 1).Error, "truncated_varint");
+    AssertEq(Varint.DecodeUnsigned("0", 0).Error, "invalid_hex");
+    AssertEq(Varint.DecodeUnsigned("zz", 0).Error, "invalid_hex");
+    AssertEq(Varint.DecodeUnsigned("0080zz", 1).Error, "invalid_hex");
+    AssertEq(Varint.DecodeUnsigned("0080", 1).Next, 1);
+    AssertEq(Varint.DecodeUnsigned("8000", 0).Error, "noncanonical_varint");
+    AssertEq(Varint.DecodeUnsigned("ffffffffffffffffff02", 0).Error, "overflow_varint");
+    AssertEq(Varint.DecodeUnsigned("80808080808080808080", 0).Error, "overflow_varint");
+    AssertEq(Varint.DecodeUnsigned("808080808080808080", 0).Error, "truncated_varint");
+    AssertEq(Varint.DecodeSigned("8000", 0).Error, "noncanonical_varint");
+    const prefix = Varint.DecodeUnsigned("AC02zz", 0);
+    Assert(prefix.Ok); AssertEq(prefix.Value, 300); AssertEq(prefix.Next, 2);
 }
